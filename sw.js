@@ -1,0 +1,54 @@
+// sw.js : service worker versionné, écrit à la main. Changer VERSION à chaque publication.
+const VERSION = '0.9.2';
+// ARCHIVE FIGÉE v0.9.2 (depuis cfe0f20) : cache distinct, ne nettoie que ses propres anciens caches.
+const CACHE = `entite-mallette-v092-${VERSION}`;
+const MEDIA = ['./fonts/chakra-petch-latin-500-normal.woff2', './fonts/chakra-petch-latin-700-normal.woff2', './fonts/jetbrains-mono-latin-500-normal.woff2'];
+const ASSETS = [
+  './', './index.html', './manifest.webmanifest',
+  `./css/case09.css?v=${VERSION}`,
+  `./js/v09/sim.js?v=${VERSION}`,
+  `./js/v09/engine.js?v=${VERSION}`,
+  './js/v08/rng.js',
+  './js/eye.js?v=0.8.3',
+  './js/eye-config.js?v=0.8.3',
+  `./strings/v09-en.json?v=${VERSION}`,
+  './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
+];
+
+self.addEventListener('install', (e) => {
+  self.skipWaiting();
+  e.waitUntil(caches.open(CACHE).then((c) => Promise.all([
+    c.addAll(ASSETS.map((u) => new Request(u, { cache: 'reload' }))),
+    c.addAll(MEDIA),
+  ])));
+});
+self.addEventListener('message', (e) => { if (e.data === 'SKIP_WAITING') self.skipWaiting(); });
+self.addEventListener('activate', (e) => {
+  e.waitUntil((async () => {
+    const keys = await caches.keys();
+    // archive : ne supprime que ses propres anciens caches entite-mallette-v092-*, jamais ceux de l'app principale ni des autres archives
+    await Promise.all(keys.filter((k) => k.startsWith('entite-mallette-v092-') && k !== CACHE).map((k) => caches.delete(k)));
+    await self.clients.claim();
+  })());
+});
+self.addEventListener('fetch', (e) => {
+  const req = e.request;
+  if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
+  const path = new URL(req.url).pathname;
+  if (/\.(js|css|json|webmanifest)$/.test(path)) { e.respondWith(networkFirst(req)); return; }
+  if (req.mode === 'navigate') {
+    e.respondWith(fetch(req).then((res) => { const copy = res.clone(); caches.open(CACHE).then((c) => c.put('./index.html', copy)); return res; })
+      .catch(() => caches.match('./index.html')));
+    return;
+  }
+  e.respondWith(caches.match(req).then((hit) => hit || fetch(req).then((res) => {
+    if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
+    return res;
+  })));
+});
+function networkFirst(req) {
+  return fetch(req, { cache: 'no-cache' }).then((res) => {
+    if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(req, copy)); }
+    return res;
+  }).catch(() => caches.match(req).then((hit) => hit || Response.error()));
+}
